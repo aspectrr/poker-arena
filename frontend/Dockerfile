@@ -5,6 +5,8 @@ RUN npm install
 
 FROM node:20-alpine AS builder
 WORKDIR /app
+ARG VITE_API_BASE=http://server:8080/api
+ENV VITE_API_BASE=$VITE_API_BASE
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN npm run build
