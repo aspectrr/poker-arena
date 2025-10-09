@@ -18,16 +18,25 @@ type Player struct {
 	CurrentBet int
 	HasFolded  bool
 	IsAllIn    bool
+	ModelName  string
 	client     *llm.Client
 }
 
 // NewPlayer creates a runtime player representation.
 func NewPlayer(m *model.Player, client *llm.Client) *Player {
+	modelName := ""
+	if m != nil {
+		modelName = m.ModelName
+	}
+	if modelName == "" && client != nil {
+		modelName = client.DefaultModel
+	}
 	return &Player{
-		Model:  m,
-		Chips:  m.StartingChips,
-		Hand:   make([]Card, 0, 2),
-		client: client,
+		Model:     m,
+		Chips:     m.StartingChips,
+		Hand:      make([]Card, 0, 2),
+		ModelName: modelName,
+		client:    client,
 	}
 }
 
@@ -60,6 +69,8 @@ func (p *Player) DecideAction(ctx context.Context, state GameState) (*llm.Decisi
 		GameState:  state,
 		PlayerID:   p.ID(),
 		PlayerName: p.Name(),
+	}, llm.DecisionOptions{
+		Model: p.ModelName,
 	})
 	if err != nil {
 		return nil, err

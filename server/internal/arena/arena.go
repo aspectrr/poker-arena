@@ -43,6 +43,12 @@ func (a *PokerArena) CreatePlayer(ctx context.Context, input CreatePlayerInput) 
 	if player.StartingChips == 0 {
 		player.StartingChips = 1000
 	}
+	if player.ModelName == "" && a.llmClient != nil {
+		player.ModelName = a.llmClient.DefaultModel
+	}
+	if player.ModelName == "" {
+		return nil, fmt.Errorf("model name is required for player")
+	}
 	if err := a.db.WithContext(ctx).Create(player).Error; err != nil {
 		return nil, err
 	}

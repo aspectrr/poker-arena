@@ -13,10 +13,10 @@ import (
 
 // Client calls OpenRouter API to obtain reasoning-driven poker actions.
 type Client struct {
-	HTTPClient *http.Client
-	APIKey     string
-	BaseURL    string
-	Model      string
+	HTTPClient   *http.Client
+	APIKey       string
+	BaseURL      string
+	DefaultModel string
 }
 
 // DefaultBaseURL is the canonical OpenRouter endpoint for chat completions.
@@ -33,10 +33,10 @@ func NewClient() (*Client, error) {
 		model = "openrouter/llama-3.1-8b-instruct"
 	}
 	return &Client{
-		HTTPClient: &http.Client{Timeout: 20 * time.Second},
-		APIKey:     apiKey,
-		BaseURL:    DefaultBaseURL,
-		Model:      model,
+		HTTPClient:   &http.Client{Timeout: 20 * time.Second},
+		APIKey:       apiKey,
+		BaseURL:      DefaultBaseURL,
+		DefaultModel: model,
 	}, nil
 }
 
@@ -53,6 +53,11 @@ type DecisionResponse struct {
 	Amount int    `json:"amount,omitempty"`
 	Reason string `json:"reason,omitempty"`
 	Raw    string `json:"-"`
+}
+
+// DecisionOptions customises the OpenRouter request.
+type DecisionOptions struct {
+	Model string
 }
 
 type openRouterRequest struct {
@@ -77,9 +82,17 @@ type openRouterResponse struct {
 }
 
 // DecideAction sends an instructional prompt and extracts a structured action.
-func (c *Client) DecideAction(ctx context.Context, req DecisionRequest) (*DecisionResponse, error) {
+func (c *Client) DecideAction(ctx context.Context, req DecisionRequest, opts DecisionOptions) (*DecisionResponse, error) {
 	if c == nil {
 		return nil, errors.New("llm client is not initialized")
+	}
+
+	model := opts.Model
+	if model == "" {
+		model = c.DefaultModel
+	}
+	if model == "" {
+		return nil, errors.New("no model configured for LLM request")
 	}
 
 	systemPrompt := `You are an advanced poker AI playing Texas Hold'em. ` +
@@ -88,7 +101,7 @@ func (c *Client) DecideAction(ctx context.Context, req DecisionRequest) (*Decisi
 		`Use the provided game state to reason carefully before deciding. Do not include any text outside the JSON object.`
 
 	payload, err := json.Marshal(openRouterRequest{
-		Model: c.Model,
+		Model: model,
 		Messages: []openRouterChat{
 			{Role: "system", Content: systemPrompt},
 			{
