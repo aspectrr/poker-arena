@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"time"
+	"unicode"
 )
 
 // Client calls OpenRouter API to obtain reasoning-driven poker actions.
@@ -32,6 +34,7 @@ func NewClient() (*Client, error) {
 	if model == "" {
 		model = "openrouter/llama-3.1-8b-instruct"
 	}
+	model = strings.TrimSpace(model)
 	return &Client{
 		HTTPClient:   &http.Client{Timeout: 20 * time.Second},
 		APIKey:       apiKey,
@@ -61,7 +64,8 @@ type DecisionOptions struct {
 }
 
 type openRouterRequest struct {
-	Model    string           `json:"model"`
+	Model    string           `json:"model,omitempty"`
+	Models   []string         `json:"models,omitempty"`
 	Messages []openRouterChat `json:"messages"`
 }
 
@@ -87,11 +91,11 @@ func (c *Client) DecideAction(ctx context.Context, req DecisionRequest, opts Dec
 		return nil, errors.New("llm client is not initialized")
 	}
 
-	model := opts.Model
-	if model == "" {
-		model = c.DefaultModel
+	modelPref := parseModelPreference(opts.Model)
+	if len(modelPref) == 0 {
+		modelPref = parseModelPreference(c.DefaultModel)
 	}
-	if model == "" {
+	if len(modelPref) == 0 {
 		return nil, errors.New("no model configured for LLM request")
 	}
 
@@ -100,8 +104,8 @@ func (c *Client) DecideAction(ctx context.Context, req DecisionRequest, opts Dec
 		`Allowed actions are "fold", "call", or "raise". For "raise", include the total contribution you will make this turn under "amount". ` +
 		`Use the provided game state to reason carefully before deciding. Do not include any text outside the JSON object.`
 
-	payload, err := json.Marshal(openRouterRequest{
-		Model: model,
+	requestPayload := openRouterRequest{
+		Model: modelPref[0],
 		Messages: []openRouterChat{
 			{Role: "system", Content: systemPrompt},
 			{
@@ -109,7 +113,12 @@ func (c *Client) DecideAction(ctx context.Context, req DecisionRequest, opts Dec
 				Content: fmt.Sprintf("Player %s (#%d) turn. Game state:\n```json\n%s\n```", req.PlayerName, req.PlayerID, mustJSON(req.GameState)),
 			},
 		},
-	})
+	}
+	if len(modelPref) > 1 {
+		requestPayload.Models = modelPref
+	}
+
+	payload, err := json.Marshal(requestPayload)
 	if err != nil {
 		return nil, err
 	}
@@ -159,4 +168,30 @@ func mustJSON(v any) string {
 		return "{}"
 	}
 	return string(data)
+}
+
+func parseModelPreference(input string) []string {
+	input = strings.TrimSpace(input)
+	if input == "" {
+		return nil
+	}
+	parts := strings.FieldsFunc(input, func(r rune) bool {
+		switch {
+		case r == ',', r == ';', r == '\n', r == '\r':
+			return true
+		case unicode.IsSpace(r):
+			return true
+		default:
+			return false
+		}
+	})
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		token := strings.TrimSpace(part)
+		if token == "" {
+			continue
+		}
+		out = append(out, token)
+	}
+	return out
 }

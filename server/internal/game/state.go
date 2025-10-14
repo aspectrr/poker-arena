@@ -1,5 +1,7 @@
 package game
 
+import "time"
+
 // Stage represents the current round of betting in Texas Hold'em.
 type Stage string
 
@@ -22,6 +24,7 @@ type GameState struct {
 	Players        []PlayerSnapshot `json:"players"`
 	ActivePlayerID uint             `json:"active_player_id"`
 	PlayerHand     []Card           `json:"player_hand"`
+	TurnDeadline   time.Time        `json:"turn_deadline"`
 	LastMove       *MoveSnapshot    `json:"last_move,omitempty"`
 }
 

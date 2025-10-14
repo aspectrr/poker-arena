@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
@@ -20,8 +23,9 @@ type PokerArena struct {
 	db        *gorm.DB
 	llmClient *llm.Client
 
-	mu    sync.RWMutex
-	games map[uint]*game.PokerGame
+	mu      sync.RWMutex
+	games   map[uint]*game.PokerGame
+	runners map[uint]context.CancelFunc
 }
 
 // New creates a new arena instance.
@@ -30,21 +34,23 @@ func New(db *gorm.DB, client *llm.Client) *PokerArena {
 		db:        db,
 		llmClient: client,
 		games:     map[uint]*game.PokerGame{},
+		runners:   map[uint]context.CancelFunc{},
 	}
 }
 
 // CreatePlayer registers a new AI agent.
 func (a *PokerArena) CreatePlayer(ctx context.Context, input CreatePlayerInput) (*model.Player, error) {
+	modelName := strings.TrimSpace(input.ModelName)
 	player := &model.Player{
 		Name:          input.Name,
-		ModelName:     input.ModelName,
+		ModelName:     modelName,
 		StartingChips: input.StartingChips,
 	}
 	if player.StartingChips == 0 {
 		player.StartingChips = 1000
 	}
 	if player.ModelName == "" && a.llmClient != nil {
-		player.ModelName = a.llmClient.DefaultModel
+		player.ModelName = strings.TrimSpace(a.llmClient.DefaultModel)
 	}
 	if player.ModelName == "" {
 		return nil, fmt.Errorf("model name is required for player")
@@ -127,11 +133,13 @@ func (a *PokerArena) StartGame(ctx context.Context, gameID uint) (*game.PokerGam
 	if err != nil {
 		return nil, err
 	}
+	a.stopRunner(gameID)
 	pg.Start()
 
 	if err := a.updateGameRecord(ctx, pg, "running"); err != nil {
 		return nil, err
 	}
+	a.startRunner(pg)
 	return pg, nil
 }
 
@@ -155,6 +163,9 @@ func (a *PokerArena) StepGame(ctx context.Context, gameID uint) (*game.MoveSnaps
 	}
 	if err := a.recordMove(ctx, pg, move); err != nil {
 		return nil, nil, err
+	}
+	if pg.Completed {
+		a.stopRunner(pg.ID)
 	}
 	return move, pg, nil
 }
@@ -210,6 +221,14 @@ func (a *PokerArena) ensureGame(ctx context.Context, gameID uint) (*game.PokerGa
 	a.mu.Lock()
 	a.games[gameID] = pg
 	a.mu.Unlock()
+	if gameModel.Status == "running" && !pg.Completed {
+		before := pg.TurnDeadline
+		pg.EnsureTurnWindow()
+		if pg.TurnDeadline.After(before) || before.IsZero() {
+			_ = a.updateGameRecord(ctx, pg, "running")
+		}
+		a.startRunner(pg)
+	}
 	return pg, nil
 }
 
@@ -244,4 +263,71 @@ func (a *PokerArena) recordMove(ctx context.Context, pg *game.PokerGame, move *g
 		Reasoning: move.Reason,
 	}
 	return a.db.WithContext(ctx).Create(record).Error
+}
+
+func (a *PokerArena) startRunner(pg *game.PokerGame) {
+	if pg == nil || pg.Completed {
+		return
+	}
+	a.mu.Lock()
+	if _, ok := a.runners[pg.ID]; ok {
+		a.mu.Unlock()
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	a.runners[pg.ID] = cancel
+	a.mu.Unlock()
+
+	go a.runGame(ctx, pg.ID)
+}
+
+func (a *PokerArena) stopRunner(gameID uint) {
+	a.mu.Lock()
+	cancel, ok := a.runners[gameID]
+	if ok {
+		cancel()
+		delete(a.runners, gameID)
+	}
+	a.mu.Unlock()
+}
+
+func (a *PokerArena) runGame(ctx context.Context, gameID uint) {
+	for {
+		a.mu.RLock()
+		pg, ok := a.games[gameID]
+		if !ok {
+			a.mu.RUnlock()
+			return
+		}
+		completed := pg.Completed
+		deadline := pg.TurnDeadline
+		a.mu.RUnlock()
+
+		if completed {
+			a.stopRunner(gameID)
+			return
+		}
+
+		wait := time.Until(deadline)
+		if wait < 0 {
+			wait = 0
+		}
+
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+
+		if _, _, err := a.StepGame(ctx, gameID); err != nil {
+			log.Printf("poker arena: step error for game %d: %v", gameID, err)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(2 * time.Second):
+			}
+		}
+	}
 }

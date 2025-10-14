@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
 
 	"pokerarena/internal/arena"
@@ -13,6 +14,12 @@ import (
 // NewRouter wires REST endpoints to arena operations.
 func NewRouter(arenaSvc *arena.PokerArena) *gin.Engine {
 	router := gin.Default()
+	router.Use(cors.New(cors.Config{
+		AllowAllOrigins: true,
+		AllowMethods:    []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
+		AllowHeaders:    []string{"Origin", "Content-Type", "Accept", "Authorization"},
+		ExposeHeaders:   []string{"Content-Length"},
+	}))
 	v1 := router.Group("/api")
 
 	v1.GET("/health", func(c *gin.Context) {

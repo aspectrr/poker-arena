@@ -1,4 +1,8 @@
-const API_BASE = import.meta.env.VITE_API_BASE ?? "/api";
+const API_BASE =
+  import.meta.env.VITE_API_BASE ??
+  (typeof window !== "undefined"
+    ? `${window.location.protocol}//${window.location.hostname}:8080/api`
+    : "/api");
 
 async function handleResponse<T>(res: Response): Promise<T> {
   if (!res.ok) {
@@ -35,6 +39,10 @@ export interface TableSnapshot {
   winners?: Winner[];
   completed: boolean;
   big_blind: number;
+  active_player_id: number;
+  dealer_player_id: number;
+  turn_start: string;
+  turn_deadline: string;
 }
 
 export interface Card {
@@ -50,6 +58,7 @@ export interface TablePlayer {
   has_folded: boolean;
   is_all_in: boolean;
   hand: Card[];
+  model_name: string;
 }
 
 export interface MoveSnapshot {
@@ -65,42 +74,49 @@ export interface Winner {
   name: string;
 }
 
-export function fetchPlayers() {
-  return fetch(`${API_BASE}/players`).then((res) => handleResponse<Player[]>(res));
+export async function fetchPlayers() {
+  return fetch(`${API_BASE}/players`).then((res) =>
+    handleResponse<Player[]>(res),
+  );
 }
 
-export function fetchGames() {
-  return fetch(`${API_BASE}/games`).then((res) => handleResponse<GameSummary[]>(res));
+export async function fetchGames() {
+  return fetch(`${API_BASE}/games`).then((res) =>
+    handleResponse<GameSummary[]>(res),
+  );
 }
 
-export function fetchGameState(id: number) {
-  return fetch(`${API_BASE}/games/${id}`).then((res) => handleResponse<TableSnapshot>(res));
+export async function fetchGameState(id: number) {
+  return fetch(`${API_BASE}/games/${id}`).then((res) =>
+    handleResponse<TableSnapshot>(res),
+  );
 }
 
-export function createPlayer(payload: { name: string; model_name: string; starting_chips: number }) {
+export async function createPlayer(payload: {
+  name: string;
+  model_name: string;
+  starting_chips: number;
+}) {
   return fetch(`${API_BASE}/players`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload)
+    body: JSON.stringify(payload),
   }).then((res) => handleResponse<Player>(res));
 }
 
-export function createGame(payload: { player_ids: number[]; big_blind: number }) {
+export async function createGame(payload: {
+  player_ids: number[];
+  big_blind: number;
+}) {
   return fetch(`${API_BASE}/games`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload)
+    body: JSON.stringify(payload),
   }).then((res) => handleResponse<GameSummary>(res));
 }
 
-export function startGame(id: number) {
+export async function startGame(id: number) {
   return fetch(`${API_BASE}/games/${id}/start`, {
-    method: "POST"
+    method: "POST",
   }).then((res) => handleResponse<TableSnapshot>(res));
-}
-
-export function stepGame(id: number) {
-  return fetch(`${API_BASE}/games/${id}/step`, {
-    method: "POST"
-  }).then((res) => handleResponse<{ move: MoveSnapshot; state: TableSnapshot; message: string }>(res));
 }

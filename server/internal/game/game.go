@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"pokerarena/internal/llm"
 )
+
+const DefaultTurnDuration = 20 * time.Second
 
 // PokerGame orchestrates a single hand of Texas Hold'em.
 type PokerGame struct {
@@ -29,6 +32,9 @@ type PokerGame struct {
 	LastMove           *MoveSnapshot
 	Winners            []*Player
 	Completed          bool
+	TurnStart          time.Time
+	TurnDeadline       time.Time
+	TurnDuration       time.Duration
 }
 
 // NewPokerGame constructs a poker game with the supplied players.
@@ -76,6 +82,7 @@ func (g *PokerGame) Start() {
 
 	g.dealHoleCards()
 	g.postBlinds()
+	g.prepareForNextTurn()
 }
 
 // Step performs the next actionable move in the game, prompting an LLM if needed.
@@ -130,6 +137,10 @@ func (g *PokerGame) Step(ctx context.Context) (*MoveSnapshot, error) {
 		}
 	} else {
 		g.CurrentPlayerIndex = nextIdx
+	}
+
+	if !g.Completed {
+		g.prepareForNextTurn()
 	}
 
 	return move, nil
@@ -191,6 +202,7 @@ func (g *PokerGame) buildState(player *Player) GameState {
 		Players:        snapshots,
 		ActivePlayerID: player.ID(),
 		PlayerHand:     append([]Card{}, player.Hand...),
+		TurnDeadline:   g.TurnDeadline,
 	}
 	if g.LastMove != nil {
 		state.LastMove = g.LastMove
@@ -447,6 +459,8 @@ func (g *PokerGame) completeWithRemaining() {
 	g.awardPot([]*Player{winner})
 	g.Stage = StageShowdown
 	g.Completed = true
+	g.TurnDeadline = time.Time{}
+	g.TurnStart = time.Time{}
 }
 
 func (g *PokerGame) awardPot(winners []*Player) {
@@ -464,4 +478,37 @@ func (g *PokerGame) awardPot(winners []*Player) {
 	}
 	g.Winners = winners
 	g.Pot = 0
+	g.TurnDeadline = time.Time{}
+	g.TurnStart = time.Time{}
+}
+
+func (g *PokerGame) prepareForNextTurn() {
+	if g.TurnDuration == 0 {
+		g.TurnDuration = DefaultTurnDuration
+	}
+	now := time.Now()
+	g.TurnStart = now
+	g.TurnDeadline = now.Add(g.TurnDuration)
+}
+
+// ActivePlayerID returns the ID of the current player to act.
+func (g *PokerGame) ActivePlayerID() uint {
+	player, err := g.currentPlayer()
+	if err != nil {
+		return 0
+	}
+	return player.ID()
+}
+
+// EnsureTurnWindow guarantees a valid deadline is set for the active player.
+func (g *PokerGame) EnsureTurnWindow() {
+	if g.Completed {
+		return
+	}
+	if g.TurnDuration == 0 {
+		g.TurnDuration = DefaultTurnDuration
+	}
+	if g.TurnDeadline.IsZero() || time.Now().After(g.TurnDeadline) {
+		g.prepareForNextTurn()
+	}
 }
